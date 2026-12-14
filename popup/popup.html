@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Glints Company Blocker</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="app">
+    <header class="header">
+      <div class="header-info">
+        <div class="title-row">
+          <img src="../icons/icon48.png" alt="Logo" class="logo">
+          <div>
+            <h1 class="title">Glints Blocker</h1>
+            <p id="tabStatus" class="subtitle">Memuat status halaman...</p>
+          </div>
+        </div>
+      </div>
+      <label class="switch" title="Aktifkan / nonaktifkan pemblokiran">
+        <input type="checkbox" id="enabledToggle">
+        <span class="slider"></span>
+      </label>
+    </header>
+
+    <section class="card add-section">
+      <form id="addForm" class="add-form">
+        <input
+          type="text"
+          id="companyInput"
+          class="input"
+          placeholder="Nama perusahaan (mis. PT Contoh Indonesia)"
+          autocomplete="off"
+        >
+        <button type="submit" class="btn btn-primary">Blokir</button>
+      </form>
+      <div class="add-actions">
+        <button type="button" id="toggleBulkBtn" class="link-btn">+ Tambah banyak sekaligus</button>
+      </div>
+      <div id="bulkPanel" class="bulk-panel hidden">
+        <textarea
+          id="bulkInput"
+          class="textarea"
+          rows="4"
+          placeholder="Satu nama perusahaan per baris..."
+        ></textarea>
+        <div class="bulk-footer">
+          <button type="button" id="addBulkBtn" class="btn btn-primary btn-sm">Simpan Semua</button>
+          <button type="button" id="cancelBulkBtn" class="btn btn-ghost btn-sm">Batal</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card list-section">
+      <div class="list-header">
+        <span class="section-title">Perusahaan Diblokir (<span id="blockedCount">0</span>)</span>
+        <input
+          type="search"
+          id="searchInput"
+          class="input input-sm search-input"
+          placeholder="Cari..."
+        >
+      </div>
+
+      <ul id="companyList" class="company-list"></ul>
+      <p id="emptyState" class="empty-state">
+        Belum ada perusahaan yang diblokir. Tambahkan di atas atau klik tombol <strong>✕ Blokir</strong> langsung di kartu lowongan Glints.
+      </p>
+
+      <div class="list-footer">
+        <div class="io-buttons">
+          <button type="button" id="exportBtn" class="btn btn-ghost btn-xs">Export</button>
+          <button type="button" id="importBtn" class="btn btn-ghost btn-xs">Import</button>
+          <input type="file" id="importFile" accept=".json,.txt,application/json,text/plain" class="hidden">
+        </div>
+        <button type="button" id="clearAllBtn" class="btn btn-danger-ghost btn-xs">Hapus Semua</button>
+      </div>
+    </section>
+
+    <section class="card settings-section">
+      <div class="setting-row">
+        <label for="matchModeSelect" class="setting-label">Mode pencocokan</label>
+        <select id="matchModeSelect" class="select">
+          <option value="contains">Sebagian (Contains)</option>
+          <option value="exact">Persis (Exact)</option>
+        </select>
+      </div>
+      <div class="setting-row">
+        <label for="hideModeSelect" class="setting-label">Tindakan kartu</label>
+        <select id="hideModeSelect" class="select">
+          <option value="hide">Sembunyikan</option>
+          <option value="dim">Redupkan</option>
+        </select>
+      </div>
+      <label class="checkbox-row">
+        <input type="checkbox" id="quickBtnCheckbox">
+        <span>Tampilkan tombol "✕ Blokir" di kartu Glints</span>
+      </label>
+    </section>
+
+    <p id="feedbackMsg" class="feedback hidden" role="status"></p>
+  </div>
+
+  <script src="../src/shared.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,106 @@
+.glints-blocker-hidden {
+  display: none !important;
+}
+
+.glints-blocker-relative {
+  position: relative !important;
+}
+
+.glints-blocker-dimmed {
+  opacity: 0.28 !important;
+  filter: grayscale(80%) !important;
+  transition: opacity 0.18s ease, filter 0.18s ease !important;
+}
+
+.glints-blocker-dimmed:hover {
+  opacity: 0.65 !important;
+  filter: grayscale(20%) !important;
+}
+
+.glints-blocker-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid rgba(220, 38, 38, 0.28);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.94);
+  color: #b91c1c;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.12);
+  opacity: 0;
+  transition: opacity 0.15s ease, background-color 0.15s ease, transform 0.12s ease;
+  pointer-events: auto;
+}
+
+.glints-blocker-card:hover .glints-blocker-btn,
+.glints-blocker-btn:focus-visible {
+  opacity: 1;
+}
+
+.glints-blocker-btn:hover {
+  background: #fee2e2;
+  border-color: rgba(185, 28, 28, 0.45);
+  transform: translateY(-1px);
+}
+
+.glints-blocker-btn--unblock {
+  opacity: 1;
+  border-color: rgba(15, 90, 224, 0.35);
+  color: #0f5ae0;
+}
+
+.glints-blocker-btn--unblock:hover {
+  background: #eff6ff;
+  border-color: rgba(15, 90, 224, 0.55);
+}
+
+.glints-blocker-toast {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 2147483647;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 360px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #0f172a;
+  color: #f8fafc;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 13px;
+  line-height: 1.4;
+  box-shadow: 0 10px 25px rgba(15, 23, 42, 0.28);
+}
+
+.glints-blocker-toast-text {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.glints-blocker-toast-undo {
+  border: 0;
+  border-radius: 6px;
+  padding: 4px 10px;
+  background: #3b82f6;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.glints-blocker-toast-undo:hover {
+  background: #2563eb;
+}
