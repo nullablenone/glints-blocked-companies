@@ -11,6 +11,25 @@
   const BTN_CLASS = "glints-blocker-btn";
   const BTN_UNBLOCK_CLASS = "glints-blocker-btn--unblock";
 
+  const MSG_SOURCE_MAIN = "glints-blocker-main";
+  const MSG_SOURCE_ISOLATED = "glints-blocker-isolated";
+  const TARGET_ORIGIN =
+    window.location.origin && window.location.origin !== "null" ? window.location.origin : "*";
+
+  const SKIP_TAGS = new Set([
+    "SCRIPT",
+    "STYLE",
+    "LINK",
+    "META",
+    "NOSCRIPT",
+    "SVG",
+    "PATH",
+    "IMG",
+    "SOURCE",
+    "BR",
+    "HR"
+  ]);
+
   const CARD_SELECTORS = [
     "div.compact_job_card",
     '[class*="CompactJobCardWrapper"]',
@@ -20,13 +39,32 @@
   ].join(", ");
 
   let currentSettings = Shared.sanitizeSettings(Shared.DEFAULT_SETTINGS);
-  let scanTimer = null;
+  let settingsLoaded = false;
   let toastTimer = null;
   let lastUrl = location.href;
+  let apiFilteredCount = 0;
   let lastStats = { hiddenCount: 0, totalCards: 0 };
 
+  const positionedCards = new WeakSet();
+
+  function syncSettingsToMain() {
+    window.postMessage(
+      {
+        source: MSG_SOURCE_ISOLATED,
+        type: "SETTINGS_SYNC",
+        settings: {
+          enabled: currentSettings.enabled,
+          matchMode: currentSettings.matchMode,
+          hideMode: currentSettings.hideMode,
+          blockedCompanies: currentSettings.blockedCompanies
+        }
+      },
+      TARGET_ORIGIN
+    );
+  }
+
   function isIgnoredLandmark(el) {
-    return Boolean(el.closest('header, nav, footer, [role="navigation"], [role="banner"]'));
+    return Boolean(el && el.closest && el.closest('header, nav, footer, [role="navigation"], [role="banner"]'));
   }
 
   function normalizePath(href) {
@@ -116,10 +154,15 @@
     return best;
   }
 
+  function dedupeOutermostCards(candidates) {
+    if (candidates.size <= 1) return Array.from(candidates);
+    const list = Array.from(candidates);
+    return list.filter((el) => !list.some((other) => other !== el && other.contains(el)));
+  }
+
   function collectJobCards() {
     const candidates = new Set();
 
-    // Strategy 1: Known Glints job card selectors
     const explicitCards = document.querySelectorAll(CARD_SELECTORS);
     for (const el of explicitCards) {
       if (isSingleCardContainer(el)) {
@@ -127,11 +170,9 @@
       }
     }
 
-    // Strategy 2: Structural fallback from company links
     const companyLinks = document.querySelectorAll('a[href*="/companies/"]');
     for (const link of companyLinks) {
       if (isIgnoredLandmark(link)) continue;
-      // Skip if already inside an explicit candidate card
       let alreadyCovered = false;
       for (const c of candidates) {
         if (c.contains(link)) {
@@ -147,9 +188,82 @@
       }
     }
 
-    // Remove nested duplicates (keep outermost valid single card)
-    const list = Array.from(candidates);
-    return list.filter((el) => !list.some((other) => other !== el && other.contains(el)));
+    return dedupeOutermostCards(candidates);
+  }
+
+  function collectCardsFromAddedNodes(mutations) {
+    const candidates = new Set();
+
+    for (let mIdx = 0; mIdx < mutations.length; mIdx++) {
+      const m = mutations[mIdx];
+      if (m.type !== "childList" || !m.addedNodes || m.addedNodes.length === 0) continue;
+
+      for (let nIdx = 0; nIdx < m.addedNodes.length; nIdx++) {
+        const node = m.addedNodes[nIdx];
+        if (isOwnNode(node)) continue;
+
+        if (node.nodeType !== Node.ELEMENT_NODE) {
+          if (m.target && m.target.nodeType === Node.ELEMENT_NODE && !isOwnNode(m.target)) {
+            const parentCard = m.target.closest(`.${CARD_CLASS}`);
+            if (parentCard && isSingleCardContainer(parentCard)) {
+              candidates.add(parentCard);
+            }
+          }
+          continue;
+        }
+
+        if (SKIP_TAGS.has(node.tagName) || isIgnoredLandmark(node)) continue;
+
+        // If node was inserted into an existing managed card, re-evaluate that card
+        const existingParentCard = node.closest(`.${CARD_CLASS}`);
+        if (existingParentCard && isSingleCardContainer(existingParentCard)) {
+          candidates.add(existingParentCard);
+          continue;
+        }
+
+        if (node.matches && node.matches(CARD_SELECTORS) && isSingleCardContainer(node)) {
+          candidates.add(node);
+          continue;
+        }
+
+        const explicit = node.querySelectorAll(CARD_SELECTORS);
+        for (let i = 0; i < explicit.length; i++) {
+          const el = explicit[i];
+          if (isSingleCardContainer(el)) {
+            candidates.add(el);
+          }
+        }
+
+        if (node.matches && node.matches('a[href*="/companies/"]')) {
+          const ancestor = findAncestorCard(node);
+          if (ancestor && isSingleCardContainer(ancestor)) {
+            candidates.add(ancestor);
+          }
+        }
+
+        const companyLinks = node.querySelectorAll('a[href*="/companies/"]');
+        for (let i = 0; i < companyLinks.length; i++) {
+          const link = companyLinks[i];
+          if (isIgnoredLandmark(link)) continue;
+          let covered = false;
+          for (const c of candidates) {
+            if (c.contains(link)) {
+              covered = true;
+              break;
+            }
+          }
+          if (covered) continue;
+
+          const ancestor = findAncestorCard(link);
+          if (ancestor && isSingleCardContainer(ancestor)) {
+            candidates.add(ancestor);
+          }
+        }
+      }
+    }
+
+    if (candidates.size === 0) return [];
+    return dedupeOutermostCards(candidates);
   }
 
   function extractCleanText(el) {
@@ -193,6 +307,7 @@
   }
 
   function showToast(message, undoHandler) {
+    if (!document.body) return;
     const existing = document.querySelector(".glints-blocker-toast");
     if (existing) existing.remove();
     if (toastTimer) clearTimeout(toastTimer);
@@ -233,11 +348,13 @@
     const updated = Shared.dedupeCompanies(previous.concat([cleaned]));
     Shared.saveSettings({ blockedCompanies: updated }).then((next) => {
       currentSettings = next;
-      applyBlocking();
+      syncSettingsToMain();
+      rescanAll();
       showToast(`"${cleaned}" diblokir`, () => {
         Shared.saveSettings({ blockedCompanies: previous }).then((restored) => {
           currentSettings = restored;
-          applyBlocking();
+          syncSettingsToMain();
+          rescanAll();
         });
       });
     });
@@ -251,7 +368,8 @@
     );
     Shared.saveSettings({ blockedCompanies: updated }).then((next) => {
       currentSettings = next;
-      applyBlocking();
+      syncSettingsToMain();
+      rescanAll();
     });
   }
 
@@ -274,10 +392,6 @@
     if (isBlocked && currentSettings.hideMode === "hide") {
       if (existingBtn) existingBtn.remove();
       return;
-    }
-
-    if (getComputedStyle(card).position === "static") {
-      card.classList.add(RELATIVE_CLASS);
     }
 
     const btn = existingBtn || document.createElement("button");
@@ -321,28 +435,15 @@
     }
   }
 
-  function applyBlocking() {
-    if (!currentSettings.enabled) {
-      clearAllManagedState();
-      lastStats = { hiddenCount: 0, totalCards: collectJobCards().length };
-      return lastStats;
-    }
+  function processCards(cards) {
+    if (!cards || cards.length === 0) return;
 
-    const cards = collectJobCards();
-    const cardSet = new Set(cards);
+    const evaluated = [];
+    const needPositionCheck = [];
 
-    // Clean up stale managed cards that are no longer recognized
-    for (const oldCard of document.querySelectorAll(`.${CARD_CLASS}`)) {
-      if (!cardSet.has(oldCard)) {
-        oldCard.classList.remove(HIDDEN_CLASS, DIMMED_CLASS, CARD_CLASS, RELATIVE_CLASS);
-        const oldBtn = oldCard.querySelector(`:scope > .${BTN_CLASS}`);
-        if (oldBtn) oldBtn.remove();
-      }
-    }
-
-    let hiddenCount = 0;
-
-    for (const card of cards) {
+    // Pass 1: Evaluate blocking & apply hide/dim classes immediately (zero layout reads)
+    for (let i = 0; i < cards.length; i++) {
+      const card = cards[i];
       card.classList.add(CARD_CLASS);
       const { name, href } = extractCompanyFromCard(card);
       const result = Shared.isCompanyBlocked(
@@ -353,7 +454,6 @@
       );
 
       if (result.blocked) {
-        hiddenCount++;
         if (currentSettings.hideMode === "dim") {
           card.classList.remove(HIDDEN_CLASS);
           card.classList.add(DIMMED_CLASS);
@@ -365,63 +465,143 @@
         card.classList.remove(HIDDEN_CLASS, DIMMED_CLASS);
       }
 
-      ensureQuickButton(card, name || Shared.extractCompanySlug(href), result.blocked, result.matchedRule);
+      const label = name || Shared.extractCompanySlug(href);
+      const needsBtn =
+        currentSettings.enabled &&
+        currentSettings.showQuickBlockButton &&
+        Boolean(label) &&
+        !(result.blocked && currentSettings.hideMode === "hide");
+
+      if (needsBtn && !positionedCards.has(card)) {
+        needPositionCheck.push(card);
+      }
+
+      evaluated.push({ card, label, blocked: result.blocked, matchedRule: result.matchedRule });
     }
 
-    lastStats = { hiddenCount, totalCards: cards.length };
-    return lastStats;
+    // Pass 2: Batch style reads before writes to avoid layout thrashing
+    if (needPositionCheck.length > 0) {
+      const toMarkRelative = [];
+      for (let i = 0; i < needPositionCheck.length; i++) {
+        const card = needPositionCheck[i];
+        positionedCards.add(card);
+        if (getComputedStyle(card).position === "static") {
+          toMarkRelative.push(card);
+        }
+      }
+      for (let i = 0; i < toMarkRelative.length; i++) {
+        toMarkRelative[i].classList.add(RELATIVE_CLASS);
+      }
+    }
+
+    // Pass 3: Update quick action buttons
+    for (let i = 0; i < evaluated.length; i++) {
+      const item = evaluated[i];
+      ensureQuickButton(item.card, item.label, item.blocked, item.matchedRule);
+    }
   }
 
-  function scheduleScan() {
-    if (scanTimer) return;
-    scanTimer = setTimeout(() => {
-      scanTimer = null;
-      if (location.href !== lastUrl) {
-        lastUrl = location.href;
+  function rescanAll() {
+    if (!currentSettings.enabled) {
+      clearAllManagedState();
+      lastStats = { hiddenCount: 0, totalCards: collectJobCards().length };
+      return lastStats;
+    }
+
+    const cards = collectJobCards();
+    const cardSet = new Set(cards);
+
+    for (const oldCard of document.querySelectorAll(`.${CARD_CLASS}`)) {
+      if (!cardSet.has(oldCard)) {
+        oldCard.classList.remove(HIDDEN_CLASS, DIMMED_CLASS, CARD_CLASS, RELATIVE_CLASS);
+        const oldBtn = oldCard.querySelector(`:scope > .${BTN_CLASS}`);
+        if (oldBtn) oldBtn.remove();
       }
-      applyBlocking();
-    }, 90);
+    }
+
+    processCards(cards);
+
+    let domHiddenCount = 0;
+    for (let i = 0; i < cards.length; i++) {
+      if (cards[i].classList.contains(HIDDEN_CLASS) || cards[i].classList.contains(DIMMED_CLASS)) {
+        domHiddenCount++;
+      }
+    }
+
+    const effectiveApiFiltered =
+      currentSettings.enabled && currentSettings.hideMode === "hide" ? apiFilteredCount : 0;
+
+    lastStats = {
+      hiddenCount: domHiddenCount + effectiveApiFiltered,
+      totalCards: cards.length + effectiveApiFiltered
+    };
+    return lastStats;
   }
 
   function isOwnNode(node) {
     return (
+      Boolean(node) &&
       node.nodeType === Node.ELEMENT_NODE &&
       (node.classList.contains(BTN_CLASS) || node.classList.contains("glints-blocker-toast"))
     );
   }
 
+  function handleUrlChange() {
+    if (location.href === lastUrl) return;
+    lastUrl = location.href;
+    apiFilteredCount = 0;
+    window.postMessage({ source: MSG_SOURCE_ISOLATED, type: "RESET_API_STATS" }, TARGET_ORIGIN);
+    if (settingsLoaded) {
+      rescanAll();
+    }
+  }
+
   function setupObservers() {
     const observer = new MutationObserver((mutations) => {
-      for (const m of mutations) {
-        if (m.type === "childList") {
-          const changed = Array.from(m.addedNodes).concat(Array.from(m.removedNodes));
-          if (changed.some((n) => !isOwnNode(n))) {
-            scheduleScan();
-            return;
-          }
+      if (!settingsLoaded || !currentSettings.enabled) return;
+      const newCards = collectCardsFromAddedNodes(mutations);
+      if (newCards.length > 0) {
+        processCards(newCards);
+      }
+    });
+
+    const target = document.documentElement || document;
+    if (target) {
+      observer.observe(target, { childList: true, subtree: true });
+    }
+
+    window.addEventListener("DOMContentLoaded", () => {
+      if (settingsLoaded) rescanAll();
+    });
+    window.addEventListener("popstate", handleUrlChange);
+    window.addEventListener("hashchange", handleUrlChange);
+    setInterval(handleUrlChange, 500);
+  }
+
+  function setupStorageAndMessages() {
+    window.addEventListener("message", (event) => {
+      if (event.source !== window) return;
+      const msg = event.data;
+      if (!msg || typeof msg !== "object" || msg.source !== MSG_SOURCE_MAIN) return;
+
+      if (msg.type === "REQUEST_SETTINGS") {
+        if (settingsLoaded) {
+          syncSettingsToMain();
+        }
+      } else if (msg.type === "API_STATS") {
+        if (msg.url === location.href) {
+          apiFilteredCount = Number(msg.filteredCount) || 0;
         }
       }
     });
 
-    if (document.body) {
-      observer.observe(document.body, { childList: true, subtree: true });
-    }
-
-    window.addEventListener("popstate", scheduleScan);
-    setInterval(() => {
-      if (location.href !== lastUrl) {
-        lastUrl = location.href;
-        scheduleScan();
-      }
-    }, 700);
-  }
-
-  function setupStorageAndMessages() {
     if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.onChanged) {
       chrome.storage.onChanged.addListener((changes, area) => {
         if (area === "local" && changes[Shared.STORAGE_KEY]) {
           currentSettings = Shared.sanitizeSettings(changes[Shared.STORAGE_KEY].newValue);
-          applyBlocking();
+          settingsLoaded = true;
+          syncSettingsToMain();
+          rescanAll();
         }
       });
     }
@@ -430,7 +610,7 @@
       chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         if (!msg || typeof msg !== "object") return false;
         if (msg.type === "GET_STATS" || msg.type === "RESCAN") {
-          const stats = applyBlocking();
+          const stats = rescanAll();
           sendResponse({
             hiddenCount: stats.hiddenCount,
             totalCards: stats.totalCards,
@@ -443,10 +623,13 @@
     }
   }
 
+  setupObservers();
+  setupStorageAndMessages();
+
   Shared.loadSettings().then((settings) => {
     currentSettings = settings;
-    applyBlocking();
-    setupObservers();
-    setupStorageAndMessages();
+    settingsLoaded = true;
+    syncSettingsToMain();
+    rescanAll();
   });
 })();

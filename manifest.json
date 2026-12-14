@@ -27,6 +27,17 @@
         "*://*.glints.com/*",
         "*://*.glints.id/*"
       ],
+      "js": [
+        "src/interceptor.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "*://*.glints.com/*",
+        "*://*.glints.id/*"
+      ],
       "css": [
         "src/content.css"
       ],
@@ -34,7 +45,7 @@
         "src/shared.js",
         "src/content.js"
       ],
-      "run_at": "document_idle"
+      "run_at": "document_start"
     }
   ]
 }
